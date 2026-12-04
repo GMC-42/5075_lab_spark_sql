@@ -154,5 +154,36 @@ docker run --rm --name spark-ui-e5 --network bigdata-lab_bigdata-net -p 127.0.0.
 
 En `http://localhost:4040/jobs/` se abrió el Job 0 de `AlertasTermicas` y se verificó que terminó correctamente en una etapa.
 
+## Fase 3 · Auditoría en Spark Web UI
+
+Tras comprobar el DAG del procesamiento en streaming, detuvimos `spark-submit` con **Ctrl + C** e iniciamos una sesión interactiva de Spark SQL para analizar el plan de ejecución de la consulta batch.
+
+Volvimos a registrar la vista temporal `telemetria_raw` y ejecutamos la consulta de agregación por `id_ruta` y `zona`, sin necesidad de volver a generar los archivos Parquet.
+
+Desde la interfaz web de Spark consultamos el DAG, la línea de tiempo y las métricas de los Jobs 2 y 3.
+
+Identificamos las operaciones `HashAggregate` parcial, `Exchange` y `HashAggregate` final. La operación `Exchange` corresponde al Shuffle necesario para redistribuir los resultados parciales según las claves de agrupación.
+
+| Métrica | Stage 2 | Stage 4 |
+|---|---:|---:|
+| Duración de la tarea | 0,3 s | 0,1 s |
+| Shuffle Write | 1.402 bytes | — |
+| Shuffle Read | — | 1.402 bytes |
+| Registros intercambiados | 13 | 13 |
+
+Comprobamos que los 13 registros intermedios escritos en la etapa 2 coincidían con los recuperados en la etapa 4.
+
+## Conclusiones técnicas
+
+- Spark SQL permite utilizar un mismo motor para el procesamiento batch y streaming.
+- El formato Parquet y el particionado por zona facilitan las consultas posteriores.
+- Catalyst permite optimizar los planes de ejecución de las consultas.
+- Kafka y el checkpoint de Spark permiten recuperar los mensajes pendientes tras una interrupción del procesamiento.
+- Spark Web UI facilita el análisis de las etapas, las tareas y el intercambio de datos durante el Shuffle.
+
+## Informe de evidencias
+
+Las capturas del laboratorio, la interpretación de los resultados y las referencias bibliográficas se encuentran en el [informe técnico de evidencias](docs/informe_evidencias.pdf).
+
 
 
