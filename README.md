@@ -16,6 +16,9 @@ Creación del directorio de entrada para los datos en bruto en HDFS:
 
 ```powershell
 docker exec namenode hdfs dfs -mkdir -p /datos/raw
+docker exec namenode hdfs dfs -mkdir -p /datos/curated/
+docker exec namenode hdfs dfs -mkdir -p /datos/alertas_termicas/
+docker exec namenode hdfs dfs -mkdir -p /checkpoints/alertas_termicas/
 ```
 
 Para verificar la creación de los directorios:
