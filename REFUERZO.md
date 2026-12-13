@@ -1,50 +1,72 @@
 # Refuerzo de Spark SQL
 
+**Gabriela Maria Celano Diaz y Antonio César Gavira**
+
+En clase ampliamos el análisis de la cadena de frío para conservar los registros rechazados y comparar cada alerta con el histórico de su ruta. Las evidencias E1 y E2 documentan esa sesión. Para E3 usamos las capturas del microlote que Gabriela reprodujo en casa con Spark 3.5.3.
+
 ## E1 · Cuarentena e integridad
 
-El script [auditoria_calidad.sql](sql/auditoria_calidad.sql) lee el CSV original y guarda en Parquet los registros con temperatura nula o retraso negativo. El `CASE WHEN` comprueba primero si se dan ambos defectos (`MULTIPLE`) y después asigna `TEMP_NULA` o `RETRASO_NEGATIVO`.
+De los 500 registros analizados, 450 fueron válidos y 50 quedaron en cuarentena, obteniendo un **KPI de integridad del 90,00 %**. Con [auditoria_calidad.sql](sql/auditoria_calidad.sql) guardamos en Parquet las filas con temperatura nula o retraso negativo y registramos el motivo de cada rechazo.
 
-La consulta contabilizó **500 registros leídos, 450 válidos y 50 en cuarentena**. El porcentaje de integridad fue **90.00 %**, calculado como 450 entre 500 y redondeado a dos decimales.
+En el `CASE WHEN` evaluamos primero si coincidían ambos defectos. Así, la columna `motivo_rechazo` distingue los casos `MULTIPLE` de los que presentan solo `TEMP_NULA` o `RETRASO_NEGATIVO`.
 
-<img src="docs/img2/e1-kpi-integridad.png" alt="KPI de integridad con encabezados" width="520">
+De esta forma, conservamos los registros defectuosos para su posterior auditoría sin incorporarlos al conjunto de datos válidos.
 
-*Figura 1. Resultado de la consulta de calidad.*
+<a href="docs/img_refuerzo/e1-kpi-integridad.png"><img src="docs/img_refuerzo/e1-kpi-integridad.png" alt="Consulta de integridad en Spark SQL. De 500 registros, 450 son válidos y 50 quedan en cuarentena." width="490"></a>
 
-<img src="docs/img2/e1-parquet-cuarentena.png" alt="Listado del Parquet de cuarentena en HDFS" width="650">
+<a href="docs/img_refuerzo/e1-parquet-cuarentena.png"><img src="docs/img_refuerzo/e1-parquet-cuarentena.png" alt="Listado de HDFS con el archivo Parquet y el marcador _SUCCESS en /datos/cuarentena/batch_rechazados/." width="640"></a>
 
-*Figura 2. Archivo Parquet en el directorio de cuarentena.*
+_Figuras 1 y 2. Indicadores de calidad y archivo de cuarentena en HDFS._
 
-## E2 · Alertas enriquecidas
+## E2 · Alertas enriquecidas con el histórico de rutas
 
-El script [streaming_enriquecido_sql.py](src/streaming_enriquecido_sql.py) lee el topic `telemetria-sensores` [1] y registra el flujo y el catálogo Parquet como vistas temporales [2]. En `spark.sql()`, `from_json` interpreta los mensajes, el filtro conserva las temperaturas superiores a 8.0 °C y un `LEFT JOIN` por `id_ruta` añade la zona y permite calcular la desviación respecto a la media histórica. Una temperatura de 12.0 °C o más se clasifica como `CRITICA`.
+Tres de los cinco eventos superaron los 8 °C. En [streaming_enriquecido_sql.py](src/streaming_enriquecido_sql.py) leímos el _topic_ de Kafka `telemetria-sensores` [1] y registramos el flujo y el catálogo Parquet como vistas temporales `kafka_raw` y `catalogo_rutas`.
 
-Se guardaron **tres alertas de cinco eventos** en `/datos/alertas_enriquecidas/`, con un checkpoint independiente en HDFS. `REF-04` confirmó el umbral de 12.0 °C y `REF-05` se conservó como `CRITICA`, con zona y desviación en `NULL` porque la ruta no figuraba en el catálogo.
+En `spark.sql()` interpretamos los mensajes con `from_json` y realizamos un cruce Stream-Static mediante `LEFT JOIN` por `id_ruta`, calculando la desviación térmica y la severidad de cada alerta [2].
 
-<img src="docs/img2/e2-alertas-enriquecidas.png" alt="Tres alertas enriquecidas con zona, desviación y nivel" width="520">
+Guardamos las alertas en modo `append` en `/datos/alertas_enriquecidas/`, con un _checkpoint_ independiente en `/checkpoints/alertas_enriquecidas/` para conservar el progreso del streaming.
 
-*Figura 3. Consulta de las alertas guardadas en Parquet.*
+<a href="docs/img_refuerzo/e2-alertas-enriquecidas.png"><img src="docs/img_refuerzo/e2-alertas-enriquecidas.png" alt="Consulta de las tres alertas con su zona, desviación térmica y nivel de alerta." width="460"></a>
 
-## E3 · Auditoría del join y del shuffle
+_Figura 3. Alertas leídas del Parquet tras aplicar el LEFT JOIN._
 
-**¿Catalyst aplicó un broadcast automáticamente?** Sí. En el plan físico del microlote 1 apareció `BroadcastHashJoin LeftOuter BuildRight` sin añadir un *hint*. Spark distribuyó el catálogo de 13 filas y construyó con él la tabla hash del lado derecho. Así, los ejecutores pudieron buscar coincidencias por `id_ruta` sin redistribuir y ordenar ambos lados del cruce, operaciones que suele requerir un `SortMergeJoin`.
+En `REF-03`, la temperatura superó la media de su ruta en 3,81 °C. `REF-04` confirmó que el nivel `CRITICA` incluye los 12 °C exactos. El `LEFT JOIN` conservó la alerta crítica `REF-05` aunque su ruta no figuraba en el catálogo. Por eso su zona y su desviación quedaron en `NULL`.
 
-<img src="docs/img2/e3-plan-fisico-broadcast.png" alt="Plan físico con BroadcastHashJoin LeftOuter BuildRight" width="660">
+También comprobamos que el evento de 8,0 °C quedó excluido, ya que el filtro exige una temperatura estrictamente superior a 8 °C.
 
-*Figura 4. Plan físico del microlote 1.*
+## E3 · Auditoría del cruce y del _shuffle_
 
-**¿Cómo cambiaron las etapas y el shuffle?**
+**¿Qué estrategia eligió Catalyst y por qué era adecuada?**
 
-| Ejecución | Etapas completadas | Shuffle Write | Shuffle Read |
-| --- | ---: | ---: | ---: |
-| Práctica anterior, agregación batch | 2 | 1.402 bytes | 1.402 bytes |
-| Refuerzo, microlote 1 | 2 | Sin volumen registrado | Sin volumen registrado |
+Catalyst eligió `BroadcastHashJoin LeftOuter BuildRight` automáticamente, sin utilizar ningún _hint_. El script incorpora `alertas.explain(True)` antes de iniciar el streaming, como equivalente de `EXPLAIN EXTENDED`. El plan físico efectivo del microlote lo comprobamos en **SQL / DataFrame** de Spark Web UI, en la consulta 3, microlote 1 [3].
 
-En la práctica anterior, la etapa 2 escribió 13 registros y la etapa 4 leyó esos mismos 13. En el refuerzo, las columnas de shuffle quedaron vacías en las dos etapas. Se mantuvo el número de etapas y cambió cómo se intercambiaron los datos. Los 4.0 MiB de `BroadcastExchange` corresponden al broadcast del catálogo.
+<a href="docs/img_refuerzo/e3_plan_fisico_bradcast.png"><img src="docs/img_refuerzo/e3_plan_fisico_bradcast.png" alt="Plan físico con MicroBatchScan, BroadcastExchange y BroadcastHashJoin LeftOuter BuildRight sobre id_ruta." width="540"></a>
 
-Capturas de la comparación: práctica anterior ([escritura](docs/img2/e5-job2-timeline-shuffle-write.png) y [lectura](docs/img/e5-summary-metrics-shuffle-read.png)) y refuerzo ([Job 3](docs/img2/e3-job3-shuffle.png) y [Job 4](docs/img2/e3-job4-shuffle.png)).
+_Figura 4. Plan físico del microlote. Diagrama de [lectura y filtrado](docs/img_refuerzo/e3_broadcast_join_p1.png) y [distribución del catálogo y cruce](docs/img_refuerzo/e3_bradcast_join_p2.png)._
+
+`BuildRight` indica que Spark construyó la tabla hash con las 13 filas del catálogo estático. Al distribuirla entre los ejecutores, Spark pudo buscar las coincidencias por `id_ruta` sin redistribuir y ordenar ambos lados del cruce, operaciones que suele requerir un `SortMergeJoin`.
+
+Esta estrategia resulta adecuada en streaming porque el catálogo es pequeño y permite evitar el coste de redistribución y ordenación del flujo de eventos para realizar el cruce [4].
+
+**¿Cómo cambiaron las etapas y el volumen de _shuffle_?**
+
+| Ejecución                                                                                                                                   | Etapas completadas |          Shuffle Write |           Shuffle Read |
+| ------------------------------------------------------------------------------------------------------------------------------------------- | -----------------: | ---------------------: | ---------------------: |
+| Agregación anterior · [Job 2](docs/img_refuerzo/e5-job2-timeline-shuffle-write.png) y [Job 3](docs/img/e5-summary-metrics-shuffle-read.png) |                  2 |            1.402 bytes |            1.402 bytes |
+| Microlote 1 · [Job 3](docs/img_refuerzo/e3_shuffle_job3.png) y [Job 4](docs/img_refuerzo/e3_shuffle_job4.png)                               |                  2 | Sin volumen registrado | Sin volumen registrado |
+
+En la agregación anterior, el `GROUP BY` redistribuyó 13 registros intermedios por ruta y zona. En el microlote, `BroadcastExchange` distribuyó el catálogo. Su tamaño fue de 4,0 MiB en clase y 2,0 MiB en casa. Esta métrica se contabiliza por separado del _shuffle_.
+
+El número de etapas se mantuvo, pero el microlote no registró volumen de _shuffle_ en las etapas analizadas. Como ambas ejecuciones realizan operaciones diferentes, esta comparación permite comprender las estrategias de intercambio de datos, pero no demostrar una mejora de velocidad.
+
+En conjunto, pudimos mejorar la trazabilidad de los registros rechazados, conservar las alertas de rutas desconocidas y comprender cómo las decisiones de Catalyst afectan al intercambio de datos en el clúster.
 
 ## Referencias
 
-[1] Apache Software Foundation, “Structured Streaming + Kafka Integration Guide,” *Apache Spark 3.5.6 Documentation*. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/structured-streaming-kafka-integration.html
+[1] Apache Software Foundation, “Structured Streaming + Kafka Integration Guide”, _Apache Spark 3.5.6 Documentation_. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/structured-streaming-kafka-integration.html. [Consultado: 13 dic. 2026].
 
-[2] Apache Software Foundation, “Structured Streaming Programming Guide,” *Apache Spark 3.5.6 Documentation*. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/structured-streaming-programming-guide.html
+[2] Apache Software Foundation, “Structured Streaming Programming Guide”, _Apache Spark 3.5.6 Documentation_. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/structured-streaming-programming-guide.html. [Consultado: 13 dic. 2026].
+
+[3] Apache Software Foundation, “Web UI”, _Apache Spark 3.5.6 Documentation_. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/web-ui.html. [Consultado: 13 dic. 2026].
+
+[4] Apache Software Foundation, “Performance Tuning”, _Apache Spark 3.5.6 Documentation_. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/sql-performance-tuning.html. [Consultado: 13 dic. 2026].
