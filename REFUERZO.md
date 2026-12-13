@@ -1,6 +1,6 @@
 # Refuerzo de Spark SQL
 
-**Gabriela Maria Celano Diaz y Antonio César Gavira**
+**Gabriela Maria Celano Diaz y Antonio César Gavira Piñero**
 
 En clase ampliamos el análisis de la cadena de frío para conservar los registros rechazados y comparar cada alerta con el histórico de su ruta. Las evidencias E1 y E2 documentan esa sesión. Para E3 usamos las capturas del microlote que Gabriela reprodujo en casa con Spark 3.5.3.
 
