@@ -54,6 +54,8 @@ alertas = spark.sql("""
         ON a.id_ruta = c.id_ruta
 """)
 
+# Mostrar el plan extendido del JOIN antes de iniciar el streaming.
+alertas.explain(True)
 
  # Escritura de las alertas en HDFS y registro del progreso de lectura.
 consulta = (
