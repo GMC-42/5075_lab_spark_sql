@@ -61,6 +61,14 @@ El número de etapas se mantuvo, pero el microlote no registró volumen de _shuf
 
 En conjunto, pudimos mejorar la trazabilidad de los registros rechazados, conservar las alertas de rutas desconocidas y comprender cómo las decisiones de Catalyst afectan al intercambio de datos en el clúster.
 
+<sub>
+<strong>Declaración de uso de IA:</strong>
+Se han utilizado Gemini y Codex como herramientas de apoyo
+para la comprensión de conceptos, la revisión del código y
+la mejora de la documentación. Los resultados y las evidencias
+han sido comprobados mediante la ejecución del laboratorio.
+</sub>
+
 ## Referencias
 
 [1] Apache Software Foundation, “Structured Streaming + Kafka Integration Guide”, _Apache Spark 3.5.6 Documentation_. [En línea]. Disponible en: https://spark.apache.org/docs/3.5.6/structured-streaming-kafka-integration.html. [Consultado: 13 dic. 2026].
